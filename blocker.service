@@ -1,0 +1,13 @@
+[Unit]
+Description=Adult content blocker self-healing
+After=network-online.target systemd-resolved.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/blocker-heal
+# Don't fail the unit if heal returns nonzero (we want the timer to keep running)
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=multi-user.target

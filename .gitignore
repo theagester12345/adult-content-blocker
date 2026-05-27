@@ -1,0 +1,11 @@
+# Editor / OS
+*.swp
+*.swo
+.DS_Store
+.vscode/
+.idea/
+
+# Local-only test artifacts
+*.local
+*.bak
+hosts-snapshot

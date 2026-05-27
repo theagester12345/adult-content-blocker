@@ -1,0 +1,11 @@
+[Unit]
+Description=Run adult content blocker heal every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+Unit=blocker.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
