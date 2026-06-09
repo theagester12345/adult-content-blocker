@@ -2,8 +2,7 @@
 Description=Run adult content blocker heal every minute
 
 [Timer]
-OnBootSec=30s
-OnUnitActiveSec=1min
+OnCalendar=*:0/1
 Unit=blocker.service
 Persistent=true
 
