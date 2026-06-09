@@ -1,0 +1,11 @@
+[Unit]
+Description=Adult content blocker watchdog
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/blocker-watchdog
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=multi-user.target

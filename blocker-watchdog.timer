@@ -1,0 +1,11 @@
+[Unit]
+Description=Run blocker watchdog every minute (offset from primary timer)
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=1min
+Unit=blocker-watchdog.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

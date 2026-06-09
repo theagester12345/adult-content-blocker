@@ -76,7 +76,10 @@ If you read all of that and still want self-imposed friction: read on.
 | `/etc/sudoers.d/99-blocker`                    | Denies a list of sudo commands that would touch the above                   |
 | `/etc/firefox/policies/policies.json` + others | Enterprise policies disabling DoH in Firefox, Chrome, Chromium, Brave, Edge |
 | `/usr/local/sbin/blocker-heal`                 | Self-healing script                                                         |
-| `/etc/systemd/system/blocker.{service,timer}`  | Runs the healer on boot + every minute                                      |
+| `/etc/systemd/system/blocker.{service,timer}`  | Runs the primary healer on boot + every minute                              |
+| `/usr/local/sbin/blocker-watchdog`             | Secondary heal pipeline that restores the primary if it has been removed    |
+| `/etc/systemd/system/blocker-watchdog.{service,timer}` | Runs the watchdog every minute, offset 30s from the primary timer   |
+| `/var/lib/blocker-backup/`                     | Source-of-truth copies of heal infrastructure for watchdog restore          |
 | `/usr/local/share/blocker/hosts-snapshot`      | The blocklist snapshot                                                      |
 
 All marked **immutable** with `chattr +i` after the `--lock` step.
@@ -153,13 +156,21 @@ Shows which files are locked and whether the timer is running.
 
 ## How the self-healing works
 
-A systemd timer fires `/usr/local/sbin/blocker-heal` every minute. The heal
-script checks each protected file: if its content has been changed or its
-immutable flag removed, the script rewrites the file and re-applies `+i`.
+Two systemd timers fire each minute, offset 30s apart:
 
-So even if you manage to tamper with something, it comes back within a minute.
-The point isn't preventing the tamper — it's making sure the tamper doesn't
-last.
+1. **Primary heal** — `/usr/local/sbin/blocker-heal` checks each protected
+   file. If content has changed or `chattr +i` has been removed, it rewrites
+   the file and re-applies `+i`.
+2. **Watchdog** — `/usr/local/sbin/blocker-watchdog` checks whether the
+   primary heal *itself* still exists. If the primary script, systemd units,
+   or user config have been deleted (e.g., by an uninstall attempt), the
+   watchdog restores them from `/var/lib/blocker-backup/` and re-enables the
+   primary timer.
+
+This redundancy matters: removing the primary infrastructure with a one-shot
+script visibly "wins" for ~60 seconds, then everything comes back. Defeating
+both pipelines requires reading the source to find the watchdog paths and
+killing them surgically — deliberate work, not impulse.
 
 ---
 

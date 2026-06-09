@@ -20,6 +20,10 @@ USER_CONF="$SHARE_DIR/user"
 HEAL_SCRIPT="/usr/local/sbin/blocker-heal"
 SERVICE_FILE="/etc/systemd/system/blocker.service"
 TIMER_FILE="/etc/systemd/system/blocker.timer"
+WATCHDOG_SCRIPT="/usr/local/sbin/blocker-watchdog"
+WATCHDOG_SERVICE="/etc/systemd/system/blocker-watchdog.service"
+WATCHDOG_TIMER="/etc/systemd/system/blocker-watchdog.timer"
+BACKUP_DIR="/var/lib/blocker-backup"
 
 PROTECTED_FILES=(
     "/etc/hosts"
@@ -32,6 +36,14 @@ PROTECTED_FILES=(
     "$TIMER_FILE"
     "$HOSTS_SNAPSHOT"
     "$USER_CONF"
+    "$WATCHDOG_SCRIPT"
+    "$WATCHDOG_SERVICE"
+    "$WATCHDOG_TIMER"
+    "$BACKUP_DIR/heal.sh.bak"
+    "$BACKUP_DIR/blocker.service.bak"
+    "$BACKUP_DIR/blocker.timer.bak"
+    "$BACKUP_DIR/user.bak"
+    "$BACKUP_DIR/hosts-snapshot.bak"
     # Browser DoH policies (created by heal.sh)
     "/etc/firefox/policies/policies.json"
     "/usr/lib/firefox/distribution/policies.json"
@@ -129,10 +141,10 @@ install_scripts() {
     step "Installing heal script and systemd units"
 
     # Lift any existing immutability on install destinations so that re-running
-    # --test or --lock after a prior lock can overwrite them. SHARE_DIR is the
-    # parent dir for USER_CONF and HOSTS_SNAPSHOT and gets locked separately,
-    # so unlock it explicitly.
+    # --test or --lock after a prior lock can overwrite them. SHARE_DIR and
+    # BACKUP_DIR are parent dirs that get locked separately; unlock explicitly.
     chattr -i "$SHARE_DIR" 2>/dev/null || true
+    chattr -i "$BACKUP_DIR" 2>/dev/null || true
     for f in "${PROTECTED_FILES[@]}"; do
         [ -e "$f" ] && chattr -i "$f" 2>/dev/null || true
     done
@@ -147,15 +159,31 @@ install_scripts() {
     chmod 0644 "$USER_CONF"
     c_green "Recorded locked-against user: $BLOCKER_USER -> $USER_CONF"
 
-    # systemd units
+    # systemd units (primary)
     install -m 0644 "$SCRIPT_DIR/blocker.service" "$SERVICE_FILE"
     install -m 0644 "$SCRIPT_DIR/blocker.timer" "$TIMER_FILE"
     c_green "Installed $SERVICE_FILE and $TIMER_FILE"
 
+    # Watchdog (secondary heal pipeline; differently named so glob bypass misses it)
+    install -m 0755 "$SCRIPT_DIR/watchdog.sh" "$WATCHDOG_SCRIPT"
+    install -m 0644 "$SCRIPT_DIR/blocker-watchdog.service" "$WATCHDOG_SERVICE"
+    install -m 0644 "$SCRIPT_DIR/blocker-watchdog.timer" "$WATCHDOG_TIMER"
+    c_green "Installed $WATCHDOG_SCRIPT and watchdog units"
+
+    # Seed backup directory with source-of-truth copies for the watchdog to restore from
+    mkdir -p "$BACKUP_DIR"
+    install -m 0644 "$SCRIPT_DIR/heal.sh"               "$BACKUP_DIR/heal.sh.bak"
+    install -m 0644 "$SCRIPT_DIR/blocker.service"       "$BACKUP_DIR/blocker.service.bak"
+    install -m 0644 "$SCRIPT_DIR/blocker.timer"         "$BACKUP_DIR/blocker.timer.bak"
+    install -m 0644 "$USER_CONF"                        "$BACKUP_DIR/user.bak"
+    [ -f "$HOSTS_SNAPSHOT" ] && install -m 0644 "$HOSTS_SNAPSHOT" "$BACKUP_DIR/hosts-snapshot.bak"
+    c_green "Seeded backup directory $BACKUP_DIR"
+
     systemctl daemon-reload
     systemctl enable --now systemd-resolved >/dev/null 2>&1 || true
     systemctl enable blocker.timer >/dev/null
-    c_green "Enabled blocker.timer"
+    systemctl enable blocker-watchdog.timer >/dev/null
+    c_green "Enabled blocker.timer and blocker-watchdog.timer"
 }
 
 # ---- Apply config (delegates to heal.sh) ----
@@ -170,7 +198,8 @@ apply_config() {
     BLOCKER_USER="$BLOCKER_USER" "$HEAL_SCRIPT"
 
     systemctl start blocker.timer
-    c_green "Configuration applied and timer started."
+    systemctl start blocker-watchdog.timer
+    c_green "Configuration applied and both timers started."
 }
 
 # ---- Verify ----
@@ -222,8 +251,9 @@ do_lock() {
         fi
     done
 
-    # Also protect the share directory itself
+    # Also protect the share and backup directories themselves
     chattr +i "$SHARE_DIR" 2>/dev/null || true
+    chattr +i "$BACKUP_DIR" 2>/dev/null || true
 
     c_green "Lock complete."
 }

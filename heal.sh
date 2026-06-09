@@ -16,6 +16,10 @@ NM_CONF="/etc/NetworkManager/conf.d/99-blocker.conf"
 NSSWITCH_FILE="/etc/nsswitch.conf"
 SUDOERS_FILE="/etc/sudoers.d/99-blocker"
 USER_CONF="/usr/local/share/blocker/user"
+WATCHDOG_SCRIPT="/usr/local/sbin/blocker-watchdog"
+WATCHDOG_SERVICE="/etc/systemd/system/blocker-watchdog.service"
+WATCHDOG_TIMER="/etc/systemd/system/blocker-watchdog.timer"
+BACKUP_DIR="/var/lib/blocker-backup"
 HEAL_SCRIPT="/usr/local/sbin/blocker-heal"
 SERVICE_FILE="/etc/systemd/system/blocker.service"
 TIMER_FILE="/etc/systemd/system/blocker.timer"
@@ -243,9 +247,19 @@ Cmnd_Alias BLOCKER_OPS = \\
     /usr/bin/chattr [-+]i /usr/local/share/blocker, \\
     /usr/bin/chattr [-+]i /usr/local/share/blocker/*, \\
     /usr/bin/rm /usr/local/share/blocker/*, \\
+    /usr/bin/chattr [-+]i /usr/local/sbin/blocker-watchdog, \\
+    /usr/bin/chattr [-+]i /etc/systemd/system/blocker-watchdog.*, \\
+    /usr/bin/chattr [-+]i /var/lib/blocker-backup, \\
+    /usr/bin/chattr [-+]i /var/lib/blocker-backup/*, \\
     /usr/bin/systemctl stop blocker.*, \\
     /usr/bin/systemctl disable blocker.*, \\
     /usr/bin/systemctl mask blocker.*, \\
+    /usr/bin/systemctl stop blocker-watchdog.*, \\
+    /usr/bin/systemctl disable blocker-watchdog.*, \\
+    /usr/bin/systemctl mask blocker-watchdog.*, \\
+    /usr/bin/rm /usr/local/sbin/blocker-watchdog, \\
+    /usr/bin/rm /etc/systemd/system/blocker-watchdog.*, \\
+    /usr/bin/rm /var/lib/blocker-backup/*, \\
     /usr/sbin/visudo, \\
     /usr/sbin/visudo *, \\
     /usr/bin/rm /etc/sudoers.d/99-blocker, \\
@@ -281,6 +295,41 @@ heal_systemd() {
         log "starting blocker.timer"
         systemctl start blocker.timer 2>/dev/null || true
     fi
+    if ! systemctl is-enabled blocker-watchdog.timer >/dev/null 2>&1; then
+        log "re-enabling blocker-watchdog.timer"
+        systemctl enable blocker-watchdog.timer 2>/dev/null || true
+    fi
+    if ! systemctl is-active blocker-watchdog.timer >/dev/null 2>&1; then
+        log "starting blocker-watchdog.timer"
+        systemctl start blocker-watchdog.timer 2>/dev/null || true
+    fi
+}
+
+# ---- Heal backup files in /var/lib/blocker-backup/ ----
+# These survive an uninstall attempt because the bash bypass script we shipped
+# doesn't touch this directory. The watchdog restores from these.
+heal_backup_files() {
+    mkdir -p "$BACKUP_DIR"
+
+    sync_backup() {
+        local src="$1" dst="$2"
+        if [ ! -f "$src" ]; then
+            return 0
+        fi
+        if [ ! -f "$dst" ] || ! cmp -s "$src" "$dst"; then
+            log "syncing backup: $dst"
+            remove_immutable "$dst"
+            cp -f "$src" "$dst"
+            chmod 0644 "$dst"
+            set_immutable "$dst"
+        fi
+    }
+
+    sync_backup "$HEAL_SCRIPT"       "$BACKUP_DIR/heal.sh.bak"
+    sync_backup "$SERVICE_FILE"      "$BACKUP_DIR/blocker.service.bak"
+    sync_backup "$TIMER_FILE"        "$BACKUP_DIR/blocker.timer.bak"
+    sync_backup "$USER_CONF"         "$BACKUP_DIR/user.bak"
+    sync_backup "$HOSTS_SNAPSHOT"    "$BACKUP_DIR/hosts-snapshot.bak"
 }
 
 # ---- Main ----
@@ -295,6 +344,7 @@ heal_nm
 heal_nsswitch
 heal_browsers
 heal_sudoers
+heal_backup_files
 heal_systemd
 
 exit 0
