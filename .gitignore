@@ -9,3 +9,7 @@
 *.local
 *.bak
 hosts-snapshot
+
+# Agent working docs (local only — not part of the shipped project)
+AGENT_HANDOFF.md
+SESSION_LOG.md
